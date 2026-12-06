@@ -185,3 +185,19 @@ def get_contexts_by_measurement_id(measurement_id):
                                error_description=str(e),
                                error_cause="MongoDB query failed")
         return error_msg.to_dict(), 500
+
+def get_health():
+    """Health check del coordinator."""
+    return {"status": "ok"}, 200
+
+
+def get_status():
+    """Stato interno di Measure-X — probe online e misurazioni attive."""
+    commands_multiplexer: CommandsMultiplexer = current_app.config.get(
+        KEY_FOR_RETIREVE_COMMANDS_MULTIPLEXER
+    )
+    if commands_multiplexer is None:
+        return {"error": "CommandsMultiplexer non disponibile"}, 500
+
+    status = commands_multiplexer.get_system_status()
+    return status, 200

@@ -41,6 +41,35 @@ class CommandsMultiplexer:
         self.event_ask_probe_ip_for_clock_sync = {}  # Maps probe_id to threading.Event for clock sync IP requests
         self.coordinator_ip = self.get_coordinator_ip()  # Coordinator's IP address
         self.started_measurement = {}  # Maps measurement_id to measurement type
+        
+        # --- AGGIUNTA HEARTBEAT ---
+        self.probe_last_seen = {}           # Maps probe_id → timestamp ultimo messaggio
+        self.PROBE_TIMEOUT_SECONDS = 90     # Soglia: 3 × keep_alive MQTT (60s)
+        self._start_heartbeat_watchdog()
+        # --------------------------
+
+    def _start_heartbeat_watchdog(self):
+        """Avvia un thread daemon che rimuove le probe silenziosamente offline."""
+        def watchdog_loop():
+            while True:
+                time.sleep(30)  # controlla ogni 30 secondi
+                now = time.time()
+                with self.probe_ip_lock:
+                    timed_out = [
+                        probe_id
+                        for probe_id, last_seen in self.probe_last_seen.items()
+                        if (now - last_seen) > self.PROBE_TIMEOUT_SECONDS
+                    ]
+                for probe_id in timed_out:
+                    print(f"CommandsMultiplexer: heartbeat watchdog -> probe [{probe_id}] timed out, removing from registry")
+                    self.pop_probe_ip(probe_id=probe_id)
+                    self.pop_probe_ip_for_clock_sync(probe_id=probe_id)
+                    with self.probe_ip_lock:
+                        self.probe_last_seen.pop(probe_id, None)
+
+        t = threading.Thread(target=watchdog_loop, daemon=True)
+        t.start()
+
 
     def set_mqtt_client(self, mqtt_client : Mqtt_Client):
         """
@@ -422,15 +451,31 @@ class CommandsMultiplexer:
                         self.event_ask_probe_ip[probe_ip].set()
                     json_set_coordinator_ip = {"coordinator_ip": self.coordinator_ip}
                     self.root_service_send_command(probe_sender, "set_coordinator_ip", json_set_coordinator_ip)
+
+                    # --- AGGIUNTA Per la gestione delle probe online/offline---
+                    with self.probe_ip_lock:
+                        self.probe_last_seen[probe_sender] = time.time()
+                    # ----------------
                     print(f"CommandsMultiplexer: root_service -> |{probe_sender}| -> state [{payload['state']}] -> IP, MAC : |{self.get_probe_ip_mac_if_present(probe_sender)}|")
                 case "UPDATE":
                     self.set_probe_ip_mac(probe_id = probe_sender, probe_ip = probe_ip, probe_mac=probe_mac)
                     self.set_probe_ip_for_clock_sync(probe_id = probe_sender, probe_ip_for_clock_sync = probe_ip_for_clock_sync)
                     if probe_ip in self.event_ask_probe_ip: # if this message is triggered by an "ask_probe_ip", then signal it (MAY BE THERE IS "SOMEONE" WAITING)
                         self.event_ask_probe_ip[probe_ip].set()
+
+                    # --- AGGIUNTA Per la gestione delle probe online/offline ---
+                    with self.probe_ip_lock:
+                        self.probe_last_seen[probe_sender] = time.time()
+                    # ----------------
                 case "OFFLINE":
                     self.pop_probe_ip(probe_id=probe_sender)
                     self.pop_probe_ip_for_clock_sync(probe_id = probe_sender)
+
+                    # --- AGGIUNTA Per la gestione delle probe online/offline ---
+                    with self.probe_ip_lock:
+                        self.probe_last_seen.pop(probe_sender, None)
+                    # ----------------
+                    
                     print(f"CommandsMultiplexer: root_service -> probe [{probe_sender}] -> state [{state_info}]")
                 case _:
                     print(f"CommandsMultiplexer: root_service -> received unknown state_info -> |{state_info}| , from probe -> |{probe_sender}|")
@@ -452,3 +497,21 @@ class CommandsMultiplexer:
         time.sleep(0.3)
         print(f"CommandsMultiplexer: root_service sending to |{probe_id}| , coordinator ip -> |{self.coordinator_ip}|")
         self.mqtt_client.publish_on_command_topic(probe_id = probe_id, complete_command=json.dumps(json_command))
+    
+    def get_system_status(self):
+        """Restituisce lo stato corrente del sistema per il Prometheus exporter."""
+        with self.probe_ip_lock:
+            probes_online = {
+                probe_id: {
+                    "ip":  ip_mac[0],
+                    "mac": ip_mac[1],
+                }
+                for probe_id, ip_mac in self.probe_ip_mac.items()
+            }
+        return {
+            "probes_online":              probes_online,
+            "probes_online_count":        len(probes_online),
+            "active_measurements":        dict(self.started_measurement),
+            "active_measurements_count":  len(self.started_measurement),
+            "coordinator_ip":             self.coordinator_ip,
+        }
