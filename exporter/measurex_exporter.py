@@ -5,6 +5,8 @@ Legge lo stato interno del coordinator via REST API e lo espone come metriche Pr
 """
 
 import os
+import signal
+import threading
 import time
 import requests
 from prometheus_client import start_http_server, Gauge
@@ -101,8 +103,21 @@ if __name__ == "__main__":
     print(f"Coordinator: {COORDINATOR_URL}")
     print(f"Intervallo di scraping: {SCRAPE_INTERVAL}s")
 
+    stop_event = threading.Event()
+
+    def handle_shutdown(sig, frame):
+        print(f"\n[INFO] Segnale {sig} ricevuto, arresto MeasureX Exporter...")
+        stop_event.set()
+
+    signal.signal(signal.SIGINT, handle_shutdown)
+    signal.signal(signal.SIGTERM, handle_shutdown)
+
     start_http_server(EXPORTER_PORT)
 
-    while True:
-        collect()
-        time.sleep(SCRAPE_INTERVAL)
+    try:
+        while not stop_event.is_set():
+            collect()
+            stop_event.wait(SCRAPE_INTERVAL)
+    except KeyboardInterrupt:
+        pass
+    print("[INFO] MeasureX Exporter terminato.")

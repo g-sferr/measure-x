@@ -1,4 +1,5 @@
 import threading
+import signal
 import time, os, sys
 from pathlib import Path
 from datetime import datetime
@@ -147,12 +148,32 @@ def main():
                              commands_multiplexer_instance = commands_multiplexer)
     rest_server.start_REST_API_server()
 
-    while True:
-        print("PRESS 0 -> exit")
-        command = input()
-        if command == "0":
-            break
-    coordinator_mqtt.disconnect()
+    stop_event = threading.Event()
+
+    def handle_shutdown(sig, frame):
+        print(f"\nCoordinator: segnale {sig} ricevuto, arresto in corso...")
+        stop_event.set()
+        sys.exit(0)
+
+    signal.signal(signal.SIGINT, handle_shutdown)
+    signal.signal(signal.SIGTERM, handle_shutdown)
+
+    try:
+        if sys.stdin.isatty():
+            while not stop_event.is_set():
+                print("PRESS 0 -> exit (oppure Ctrl+C)")
+                command = input()
+                if command.strip() == "0":
+                    break
+        else:
+            print("Coordinator: modalita non-interattiva attiva (Docker/background)")
+            stop_event.wait()
+    except (KeyboardInterrupt, EOFError, SystemExit):
+        pass
+    finally:
+        print("Coordinator: disconnessione MQTT...")
+        coordinator_mqtt.disconnect()
+        print("Coordinator: arresto completato.")
 
 if __name__ == "__main__":
     main()
