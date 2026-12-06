@@ -72,6 +72,15 @@ class Probe:
         
         self.coex_controller = CoexController(self.mqtt_client,
                                               self.commands_demultiplexer.registration_handler_request)   # ENABLE COEXISTING APPLICATION FUNCTIONALITY
+        
+        # Heartbeat thread — segnale vitale periodico verso il coordinator
+        self.heartbeat_thread = threading.Thread(
+            target=self.body_heartbeat,
+            args=(30,),
+            daemon=True
+        )
+        self.heartbeat_thread.start()
+        print(f"{self.id}: heartbeat thread started (interval=30s)")
 
         
     def waiting_for_5G_connection(self):
@@ -112,6 +121,20 @@ class Probe:
             print(f"{self.id}: Exception during waveshare driver execution --> {e}")
 
 
+    # -- Aggiunta: Gestione info stato probe da comunicare al coordinator per sapere se è online oppure no --
+    def body_heartbeat(self, interval=30):
+        """
+        Periodically publishes UPDATE state to coordinator.
+        Allows detection of silent firmware crashes via heartbeat timeout.
+        """
+        while True:
+            time.sleep(interval)
+            try:
+                self.mqtt_client.publish_probe_state("UPDATE")
+                print(f"{self.id}: heartbeat sent")
+            except Exception as e:
+                print(f"{self.id}: heartbeat exception -> {e}")
+
 
     def disconnect(self):
         """
@@ -146,6 +169,16 @@ def main():
 #    probe = Probe(user_name, args.dbg)
     probe_id_from_yaml = get_probe_id_from_yaml()
     probe = Probe(probe_id_from_yaml, args.dbg)
+
+    # --- AGGIUNTA: Gestione interruzione firmware tramite Ctrl+C
+    def handle_sigint(sig, frame):
+        print(f"\n{probe.id}: SIGINT received, disconnecting...")
+        if probe.commands_demultiplexer is not None:
+            probe.disconnect()
+        os._exit(0)
+
+    signal.signal(signal.SIGINT, handle_sigint)
+    # -------------------------------------------------------
 
     if probe.commands_demultiplexer is not  None:
         while True:

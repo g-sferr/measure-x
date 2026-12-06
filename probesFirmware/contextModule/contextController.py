@@ -9,13 +9,19 @@ class ContextController:
         self.port = port
         self.baudrate = baudrate
         self.timeout = timeout
-        self.serial = serial.Serial(port=self.port, baudrate=self.baudrate, timeout=self.timeout)
-
+        try:
+            self.serial = serial.Serial(port=self.port, baudrate=self.baudrate, timeout=self.timeout)
+        except Exception as e:
+            print(f"ContextController: could not open serial port {port}: {e}")
+            self.serial = None
 
     def send_at(self, cmd, timeout=2.0):
         """
         Send an AT command and return all lines until OK/ERROR.
         """
+        if self.serial is None:
+            return ""
+    
         try:
             full_cmd = (cmd + "\r").encode()
             self.serial.reset_input_buffer()
