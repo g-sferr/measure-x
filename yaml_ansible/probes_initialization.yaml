@@ -43,9 +43,9 @@
 
     - name: git clone measure-x repository
       git:
-        repo: "https://github.com/InternetMeasurements/measure-x.git"
+        repo: "https://github.com/g-sferr/measure-x.git"
         dest: "/home/{{ ansible_user }}/measureX"
-        version: "main"
+        version: "cnr-monitoring"
         force: yes
   
     - name: Install dependencies from requirements.txt into virtualenv
@@ -99,12 +99,13 @@
       ansible.builtin.command:
         cmd: sudo raspi-config nonint do_i2c 0
     
-    - name: Gather kernel version
-      ansible.builtin.shell: uname -r
-      register: kernel_release
-
-    - name: Download and install waveshare kernel
-      shell: wget -O - https://files.waveshare.com/wiki/PCIe-TO-5G-HAT%2B/install.sh | sudo bash
-      args:
-        chdir: "/home/{{ ansible_user }}"
-      when: kernel_release.stdout != "6.6.23-v8-16k-waveshare+"
+    # Commentato temporaneamente per sicurezza sulle probe CNR pre-registrate in 5G
+    # - name: Gather kernel version
+    #   ansible.builtin.shell: uname -r
+    #   register: kernel_release
+    #
+    # - name: Download and install waveshare kernel
+    #   shell: wget -O - https://files.waveshare.com/wiki/PCIe-TO-5G-HAT%2B/install.sh | sudo bash
+    #   args:
+    #     chdir: "/home/{{ ansible_user }}"
+    #   when: kernel_release.stdout != "6.6.23-v8-16k-waveshare+"

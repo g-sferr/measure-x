@@ -2,8 +2,8 @@
   hosts: all
   become: yes
   tasks:
-    - name: Pull latest changes using GitHub token
-      command: git pull https://github.com/InternetMeasurements/measure-x.git
+    - name: Pull latest changes from fork branch
+      command: git pull https://github.com/g-sferr/measure-x.git cnr-monitoring
       args:
         chdir: "/home/{{ ansible_user }}/measureX"
     - name: Change ownership of the measureX directory to ansible_user
