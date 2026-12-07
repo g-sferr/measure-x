@@ -5,6 +5,7 @@ This module defines the CommandsMultiplexer class, which acts as a central hub f
 """
 
 import json
+import os
 import time
 import netifaces
 import threading
@@ -81,10 +82,15 @@ class CommandsMultiplexer:
 
     def get_coordinator_ip(self):
         """
-        Retrieve the coordinator's IP address from the default network interface.
+        Retrieve the coordinator's IP address from COORDINATOR_ADVERTISED_IP env var
+        or from the default network interface.
         Returns:
             str: The coordinator's IP address, or '0.0.0.0' if not found.
         """
+        advertised_ip = os.getenv("COORDINATOR_ADVERTISED_IP")
+        if advertised_ip:
+            print(f"CommandsMultiplexer: using COORDINATOR_ADVERTISED_IP -> |{advertised_ip}|")
+            return advertised_ip
         try:
             gateways = netifaces.gateways()
             default_iface = gateways['default'][netifaces.AF_INET][1]

@@ -1,0 +1,12 @@
+.git
+.vscode
+__pycache__
+*.pyc
+venv
+env
+docs
+*.log
+coordinatorConfig.yaml
+grafana/datasources/datasource.yaml
+yaml_ansible/vars.yaml
+yaml_ansible/mosquitto.crt
