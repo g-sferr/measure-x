@@ -506,6 +506,15 @@ class CommandsMultiplexer:
     
     def get_system_status(self):
         """Restituisce lo stato corrente del sistema per il Prometheus exporter."""
+        # Rimuove dalla mappa in RAM le misurazioni concluse/fallite su MongoDB
+        for msm_id in list(self.started_measurement.keys()):
+            measure = self.mongo_db.find_measurement_by_id(msm_id)
+            if isinstance(measure, ErrorModel):
+                if measure.error_cause in ("Unknown measurement_id", "measurement_id NOT VALID"):
+                    self.started_measurement.pop(msm_id, None)
+            elif measure.state != STARTED_STATE:
+                self.started_measurement.pop(msm_id, None)
+
         with self.probe_ip_lock:
             probes_online = {
                 probe_id: {
