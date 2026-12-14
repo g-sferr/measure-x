@@ -13,13 +13,17 @@
     mqtt_client_password: "{{ MQTT_BROKER_PASSWORD }}"
 
   tasks:
-    - name: Install iptables, pip, virtualenv, and tcpreplay if not already installed
+    - name: Install iptables, pip, virtualenv, tcpreplay, and build/i2c tools if not already installed
       apt:
         name:
           - iptables
           - python3-pip
           - python3-venv
           - tcpreplay
+          - swig
+          - liblgpio-dev
+          - python3-dev
+          - i2c-tools
         state: present
 
     - name: Create a virtual environment named measurex_venv
@@ -83,9 +87,7 @@
         mode: '0644'
     
     - name: Reload of udev rules
-      ansible.builtin.command:
-        cmd: sudo udevadm control --reload-rules
-        cmd: sudo udevadm trigger
+      ansible.builtin.shell: udevadm control --reload-rules && udevadm trigger
        
     - name: Copy the mosquitto.crt file
       copy:
