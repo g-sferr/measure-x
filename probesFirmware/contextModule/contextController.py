@@ -22,7 +22,9 @@ class ContextController:
         if self.serial is None:
             return ""
     
+        prev_timeout = self.serial.timeout
         try:
+            self.serial.timeout = min(prev_timeout, timeout) if prev_timeout is not None else timeout
             full_cmd = (cmd + "\r").encode()
             self.serial.reset_input_buffer()
             self.serial.write(full_cmd)
@@ -42,6 +44,11 @@ class ContextController:
         except Exception as e:
             print(f"ContextModule ERROR sending AT '{cmd}': {e}")
             return ""
+        finally:
+            try:
+                self.serial.timeout = prev_timeout
+            except Exception:
+                pass
 
 
     def extract(self, raw, prefix):
@@ -221,6 +228,10 @@ class ContextController:
 
     def read_context(self, msm_id):
         ctx = {"msm_id": msm_id}
+
+        # Fast liveness check so an unresponsive serial port does not block start ACKs for 10s
+        if not self.send_at("AT", timeout=0.4).strip():
+            return ctx
         
         # Serving cell
         qeng = self.send_at('AT+QENG="servingcell"')
