@@ -60,10 +60,7 @@ class EnergyController:
                     if start_msg != "OK":
                         self.send_energy_NACK(failed_command="start", error_info=start_msg, measurement_id=msm_id)
                     else:
-                        netstat = psutil.net_io_counters(pernic=True)
-                        default_nic_netstat = netstat[self.shared_state.default_nic_name]
-                        self.bytes_received_at_measure_start =  default_nic_netstat.bytes_recv
-                        self.byte_trasmitted_at_measure_start = default_nic_netstat.bytes_sent
+                        self.byte_trasmitted_at_measure_start, self.bytes_received_at_measure_start = self._read_nic_bytes()
                         self.send_energy_ACK(successed_command="start", measurement_id=msm_id)
             case "stop":
                     msm_id = payload['msm_id'] if 'msm_id' in payload else None
@@ -80,6 +77,16 @@ class EnergyController:
                 print(f"EnergyController: unkown command -> {command}")
                 self.send_energy_NACK(failed_command=command, error_info="Unknown command")
 
+
+    def _read_nic_bytes(self):
+        """Return (bytes_sent, bytes_recv) for default_nic_name, or (0, 0) if unavailable."""
+        nic = self.shared_state.default_nic_name
+        if not nic:
+            return 0, 0
+        counters = psutil.net_io_counters(pernic=True).get(nic)
+        if counters is None:
+            return 0, 0
+        return counters.bytes_sent, counters.bytes_recv
 
     def compress_and_publish_energy_result(self, msm_id):
         
@@ -98,12 +105,9 @@ class EnergyController:
         energy_joule = current_mean * voltage * measure_duration
 
         # MEASURE BYTE TX and RX
-        netstat = psutil.net_io_counters(pernic=True)
-        default_nic_netstat = netstat[self.shared_state.default_nic_name]
-        bytes_received_at_measure_stop =  default_nic_netstat.bytes_recv
-        byte_trasmitted_at_measure_stop = default_nic_netstat.bytes_sent
-        total_byte_received = bytes_received_at_measure_stop - self.bytes_received_at_measure_start
-        total_byte_trasmitted = byte_trasmitted_at_measure_stop - self.byte_trasmitted_at_measure_start
+        byte_trasmitted_at_measure_stop, bytes_received_at_measure_stop = self._read_nic_bytes()
+        total_byte_received = max(0, bytes_received_at_measure_stop - (self.bytes_received_at_measure_start or 0))
+        total_byte_trasmitted = max(0, byte_trasmitted_at_measure_stop - (self.byte_trasmitted_at_measure_start or 0))
         
         # MEASURE TIMESERIES COMPRESSION
         data = df.to_dict(orient='records')

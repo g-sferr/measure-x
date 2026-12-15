@@ -46,7 +46,7 @@ class Probe:
             print(f"{probe_id}: DBG mode enabled. Using WiFi...")
 
         # Initialize shared state and all controllers
-        SharedState.get_instance() 
+        SharedState.get_instance(prefer_5g=not dbg_mode)
 
         self.commands_demultiplexer = CommandsDemultiplexer()
         self.mqtt_client = ProbeMqttClient(probe_id,

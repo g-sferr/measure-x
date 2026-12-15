@@ -13,8 +13,8 @@ HAT_IFACE = 'rmnet_mhi0.1'
 
 class SharedState:
     _instance = None
-    
-    def __new__(cls):
+
+    def __new__(cls, prefer_5g: bool = True):
         if cls._instance is None:
             cls._instance = super(SharedState, cls).__new__(cls)
             cls._instance.lock = threading.Lock()
@@ -24,57 +24,80 @@ class SharedState:
             cls._instance.probe_ip = None
             cls._instance.probe_mac = None
             cls._instance.probe_ip_for_clock_sync = None
+            cls._instance.prefer_5g = prefer_5g
         return cls._instance
-    
-    def __init__(self):
+
+    def __init__(self, prefer_5g: bool = True):
         if self.probe_ip is None:
+            self.prefer_5g = prefer_5g
             self.get_probe_ip()
             self.get_probe_mac()
             self.get_probe_ip_for_clock_sync()
 
+    def _get_iface_ipv4(self, iface_name: str):
+        """Return the first non-loopback IPv4 address for iface_name, or None."""
+        if not iface_name or iface_name not in netifaces.interfaces():
+            return None
+        addrs = netifaces.ifaddresses(iface_name).get(netifaces.AF_INET, [])
+        for entry in addrs:
+            addr = entry.get('addr')
+            if addr and not addr.startswith('127.'):
+                return addr
+        return None
+
+    def _select_network_interface(self):
+        """Select (iface_name, ipv4) respecting prefer_5g, then default gateway, then active LAN/NIC."""
+        candidates = []
+        if self.prefer_5g:
+            candidates.append(HAT_IFACE)
+
+        default_gw = netifaces.gateways().get('default', {})
+        if netifaces.AF_INET in default_gw:
+            candidates.append(default_gw[netifaces.AF_INET][1])
+
+        candidates.append(ETHERNET_IFACE)
+        for iface in netifaces.interfaces():
+            if iface == 'lo' or (not self.prefer_5g and iface == HAT_IFACE):
+                continue
+            candidates.append(iface)
+
+        seen = set()
+        for iface in candidates:
+            if iface in seen:
+                continue
+            seen.add(iface)
+            ip_addr = self._get_iface_ipv4(iface)
+            if ip_addr is not None:
+                return iface, ip_addr
+        return None, None
+
     def get_probe_ip(self):
         with self.lock:
             if self.probe_ip is None:
-                try:
-                    gateways = netifaces.gateways()
-                    default_iface = gateways['default'][netifaces.AF_INET][1]
-                    self.default_nic_name = default_iface
-                    my_ip = netifaces.ifaddresses(default_iface)[netifaces.AF_INET][0]['addr']
+                iface, my_ip = self._select_network_interface()
+                if iface is not None and my_ip is not None:
+                    self.default_nic_name = iface
                     self.probe_ip = my_ip
-                    print(f"SharedState: default nic -> |{default_iface}| , my_ip -> |{my_ip}| ")
-                except KeyError as k:
-                    print(f"SharedState: exception in retrieve my ip -> {k} ")
+                    print(f"SharedState: selected nic -> |{iface}| , my_ip -> |{my_ip}| ")
+                else:
+                    print("SharedState: no active non-loopback IPv4 interface found")
+                    self.default_nic_name = None
                     self.probe_ip = "0.0.0.0"
             return self.probe_ip
-    
+
     def get_probe_mac(self):
         with self.lock:
             if self.probe_mac is None:
                 try:
-                    """
-                    gateways = netifaces.gateways()
-                    gateway_ip = gateways['default'][netifaces.AF_INET][0]
-                    print(f"GATEWAY IP -> {gateway_ip}") # DBG FOR FINDING GATWAY MAC
-
-                    default_iface = gateways['default'][netifaces.AF_INET][1]
-                    self.default_nic_name = default_iface
-                    my_mac = netifaces.ifaddresses(default_iface)[netifaces.AF_LINK][0]['addr']
-
-                    arp_res = scapy.arping(gateway_ip, verbose=False)[0]
-                    gateway_mac = arp_res[0][1].hwsrc if arp_res else None # Per adesso lascio stare. Comunque le probe devono informare il coordinator del MAC del loro gateway. Leggi tesi se ti dimentichi perchè!
-
-                    print(f"GATEWAY MAC -> {gateway_mac}")
-
-                    print(f"SharedState: default nic -> |{default_iface}| , my_mac -> |{my_mac}| ")
+                    if self.default_nic_name is None:
+                        iface, _ = self._select_network_interface()
+                        self.default_nic_name = iface
+                    if self.default_nic_name is None:
+                        raise KeyError("No active network interface")
+                    my_mac = netifaces.ifaddresses(self.default_nic_name)[netifaces.AF_LINK][0]['addr']
+                    print(f"SharedState: selected nic -> |{self.default_nic_name}| , my_mac -> |{my_mac}| ")
                     self.probe_mac = my_mac
-                    """
-                    gateways = netifaces.gateways()
-                    default_iface = gateways['default'][netifaces.AF_INET][1]
-                    self.default_nic_name = default_iface
-                    my_mac = netifaces.ifaddresses(default_iface)[netifaces.AF_LINK][0]['addr']
-                    print(f"SharedState: default nic -> |{default_iface}| , my_mac -> |{my_mac}| ")
-                    self.probe_mac = my_mac
-                except KeyError as k:
+                except (KeyError, IndexError, ValueError) as k:
                     print(f"SharedState: exception in retrieve my mac -> {k}")
                     self.probe_mac = "ff:ff:ff:ff:ff:ff"
             return self.probe_mac
@@ -82,14 +105,14 @@ class SharedState:
     def get_probe_ip_for_clock_sync(self):
         with self.lock:
             if (self.probe_ip_for_clock_sync is None) or (self.probe_ip_for_clock_sync == "0.0.0.0"):
-                try:
-                    my_ip_for_sync = netifaces.ifaddresses(ETHERNET_IFACE)[netifaces.AF_INET][0]['addr'] # SCOMMENTA QUANDO ESEGUI SU PROBE -> 18/03/2025
-                    #my_ip_for_sync = "DEBUG"
-                    self.probe_ip_for_clock_sync = my_ip_for_sync
-                    print(f"SharedState: my ip for clock sync -> |{self.probe_ip_for_clock_sync}|")
-                except Exception as k:
-                    print(f"SharedState: exception in retrieve my ip for sync -> {k} ")
+                eth_ip = self._get_iface_ipv4(ETHERNET_IFACE)
+                if eth_ip is not None:
+                    self.probe_ip_for_clock_sync = eth_ip
+                elif self.probe_ip and self.probe_ip != "0.0.0.0":
+                    self.probe_ip_for_clock_sync = self.probe_ip
+                else:
                     self.probe_ip_for_clock_sync = "0.0.0.0"
+                print(f"SharedState: my ip for clock sync -> |{self.probe_ip_for_clock_sync}|")
             return self.probe_ip_for_clock_sync
         """
         available_interfaces = psutil.net_if_addrs().keys()
@@ -138,8 +161,8 @@ class SharedState:
             return self.coordinator_ip
 
     @staticmethod
-    def get_instance():
+    def get_instance(prefer_5g: bool = True):
         if SharedState._instance is None:
-            SharedState._instance = SharedState()
+            SharedState._instance = SharedState(prefer_5g=prefer_5g)
         return SharedState._instance
 #shared_state = SharedState() # my singleton shared
